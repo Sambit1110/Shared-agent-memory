@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "geniffy": {
+      "type": "remote",
+      "url": "https://api.geniffy.com/mcp",
+      "enabled": true,
+      "oauth": false,
+      "headers": {
+        "Authorization": "Bearer {env:GENIFFY_API_KEY}"
+      }
+    }
+  }
+}

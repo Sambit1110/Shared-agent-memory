@@ -1,0 +1,5 @@
+# Codex reads a project .codex/config.toml once you trust this folder.
+# If yours doesn't, copy this block into ~/.codex/config.toml.
+[mcp_servers.geniffy]
+url = "https://api.geniffy.com/mcp"
+bearer_token_env_var = "GENIFFY_API_KEY"
