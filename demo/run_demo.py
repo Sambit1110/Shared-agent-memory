@@ -50,12 +50,12 @@ def counter() -> int:
         return 1
     banner("WHAT MEMORY SAVED · same bug, same agent, memory OFF vs ON")
     rows = [("fix attempts", "fix_attempts"), ("test runs", "test_runs")]
-    print(f"  {'':<22}{'memory OFF':>16}{'memory ON':>16}{'saved':>8}")
+    print(f"  {'':<22}{'memory OFF':>22}{'memory ON':>22}{'saved':>8}")
     for name, key in rows:
         a, b = off[key], on[key]
-        print(f"  {name:<22}{a:>16}{b:>16}{a - b:>8}")
-    print(f"  {'dead ends skipped':<22}{'-':>16}{len(on['skipped']):>16}   {', '.join(on['skipped'])}")
-    print(f"  {'fixed by':<22}{str(off['fixed_by']):>16}{str(on['fixed_by']):>16}")
+        print(f"  {name:<22}{a:>22}{b:>22}{a - b:>8}")
+    print(f"  {'dead ends skipped':<22}{'-':>22}{len(on['skipped']):>22}   {', '.join(on['skipped'])}")
+    print(f"  {'fixed by':<22}{str(off['fixed_by']):>22}{str(on['fixed_by']):>22}")
     saved = off["fix_attempts"] - on["fix_attempts"]
     pct = round(100 * saved / off["fix_attempts"]) if off["fix_attempts"] else 0
     print(f"\n  ► Memory saved {saved} of {off['fix_attempts']} fix attempts ({pct}%): "
@@ -64,8 +64,8 @@ def counter() -> int:
 
 
 def scene_regress(tool: str) -> None:
-    banner(f"CORRECT · a week later, Agent C in {tool}: a new SMS format arrives and the remembered fix fails")
-    extra = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "regression", "test_inr_lakh.py")]
+    banner(f"CORRECT · a week later, Agent C in {tool}: gateway v2 sends amounts as strings and the remembered fix fails")
+    extra = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "regression", "test_money_v2.py")]
     solve("agent-c-regress", "Agent C", tool, GeniffyMemory(f"Agent C ({tool})"), extra_tests=extra)
 
 

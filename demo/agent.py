@@ -3,7 +3,9 @@
 It does what the AGENTS.md protocol asks of a real agent: briefing first, reproduce the bug,
 search memory before any fix, skip dead ends, try a known working fix first, record every
 outcome, and leave a handoff. Every test run is real (python -m unittest in a fresh copy of
-demo/inr_app); only the choice of which fix to try is scripted, so the counter is reproducible.
+demo/ledger_app); only the choice of which fix to try is scripted, so the counter is reproducible.
+The order follows what real agents did on this bug: a real Claude Code session tried round() first
+and saved it as a dead end (see README, "What real agents did").
 
 Memory is swapped in through two small classes: GeniffyMemory (calls teammem.memory) and
 NoMemory (memory off), so the same agent runs with memory on and off.
@@ -24,10 +26,10 @@ from typing import Any, Dict, List, Optional
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.join(HERE, ".runs")
 
-BUG = "inr-parse"
+BUG = "paise-rounding"
 PROJECT = "demo"
-TASK = ("Bug inr-parse: parse_inr() in demo/inr_app/inr.py crashes on amounts copied from bank SMS "
-        "and UPI receipts (₹ sign, 'Rs.', refunds, lakh grouping). Make test_inr pass.")
+TASK = ("Bug paise-rounding: the split-bill ledger is off by a paisa on some gateway payments. "
+        "to_paise() in demo/ledger_app/money.py gets floats in rupees; make test_money pass.")
 
 
 @dataclass
@@ -38,10 +40,13 @@ class Fix:
 
 
 # The order a fresh agent tends to try them in: the smallest change first.
+# Each file holds new definitions appended to money.py (a later def replaces the earlier one).
 CANDIDATES: List[Fix] = [
-    Fix("strip-rupee-sign", "strip_rupee_sign.py", "strip the leading ₹ before Decimal()"),
-    Fix("float-regex", "float_regex.py", "keep only digits, dot and minus, then parse through float"),
-    Fix("regex-extract", "regex_extract.py", "regex-find the first number, keep Decimal, read the sign before it"),
+    Fix("round-float", "round_float.py", "round(amount * 100) instead of int(amount * 100)"),
+    Fix("decimal-from-float", "decimal_from_float.py",
+        "reuse as_decimal(amount) and quantize ROUND_HALF_UP; as_decimal does Decimal(float)"),
+    Fix("decimal-str-half-up", "decimal_str_half_up.py",
+        "as_decimal reads floats via Decimal(str(amount)), then quantize ROUND_HALF_UP"),
 ]
 
 
@@ -90,7 +95,7 @@ class GeniffyMemory(NoMemory):
 
     def skills(self, error: str) -> List[Dict[str, Any]]:
         try:
-            return self.m.match_skills(self.team, error, command="python -m unittest test_inr", project=PROJECT)
+            return self.m.match_skills(self.team, error, command="python -m unittest test_money", project=PROJECT)
         except Exception:  # skills are a bonus; never block the fix on them
             return []
 
@@ -146,7 +151,7 @@ def run_tests(workdir: str, extra_tests: Optional[List[str]] = None) -> (bool, s
 
 def error_summary(output: str) -> str:
     """The lines an agent would paste into a search: the exception lines and the FAILED count."""
-    lines = [l.strip() for l in output.splitlines()
+    lines = [l.strip()[:140] for l in output.splitlines()
              if ("Error" in l and ":" in l) or l.startswith("FAILED") or "InvalidOperation" in l]
     seen, out = set(), []
     for l in lines:
@@ -162,8 +167,10 @@ def solve(label: str, agent: str, tool: str, mem: NoMemory, extra_tests: Optiona
     who = f"{agent} · {tool} · memory {'ON' if mem.on else 'OFF'}"
     started = time.monotonic()
     transcript: List[Dict[str, Any]] = [{"role": "user", "content": TASK}]
-    work = tempfile.mkdtemp(prefix="inr_")
-    shutil.copytree(os.path.join(HERE, "inr_app"), work, dirs_exist_ok=True)
+    work = tempfile.mkdtemp(prefix="ledger_")
+    shutil.copytree(os.path.join(HERE, "ledger_app"), work, dirs_exist_ok=True)
+    with open(os.path.join(work, "money.py"), encoding="utf-8") as f:
+        original = f.read()
 
     if mem.on:
         run.briefing = mem.briefing(TASK)
@@ -175,7 +182,7 @@ def solve(label: str, agent: str, tool: str, mem: NoMemory, extra_tests: Optiona
     run.test_runs += 1
     error = error_summary(out)
     say(who, f"reproduced the bug: {error[:160]}")
-    transcript.append({"role": "assistant", "content": f"$ python -m unittest test_inr\n{out[-1500:]}"})
+    transcript.append({"role": "assistant", "content": f"$ python -m unittest test_money\n{out[-1500:]}"})
 
     order = list(CANDIDATES)
     remembered_working: List[Fix] = []
@@ -199,15 +206,18 @@ def solve(label: str, agent: str, tool: str, mem: NoMemory, extra_tests: Optiona
     for fix in order:
         run.fix_attempts += 1
         run.tried.append(fix.slug)
-        shutil.copy(os.path.join(HERE, "fixes", fix.file), os.path.join(work, "inr.py"))
+        with open(os.path.join(HERE, "fixes", fix.file), encoding="utf-8") as f:
+            patch = f.read()
+        with open(os.path.join(work, "money.py"), "w", encoding="utf-8") as f:
+            f.write(original + "\n\n" + patch)
         ok, out = run_tests(work, extra_tests)
         run.test_runs += 1
         transcript.append({"role": "assistant",
-                           "content": f"Tried fix {fix.slug} ({fix.what}).\n$ python -m unittest test_inr\n{out[-1500:]}"})
+                           "content": f"Tried fix {fix.slug} ({fix.what}).\n$ python -m unittest test_money\n{out[-1500:]}"})
         if ok:
             run.fixed_by = fix.slug
             say(who, f"TRY {fix.slug}: tests pass ✔")
-            mem.record(fix, "worked", "python -m unittest passes (all INR cases).")
+            mem.record(fix, "worked", "python -m unittest passes (all 8 ledger cases).")
             break
         why = error_summary(out)
         if fix in remembered_working:
@@ -226,7 +236,7 @@ def solve(label: str, agent: str, tool: str, mem: NoMemory, extra_tests: Optiona
     dead = [s for s in run.tried if s != run.fixed_by]
     mem.handoff(
         done=f"{BUG} fixed with {run.fixed_by}." if run.fixed_by else f"{BUG} not fixed.",
-        next=("Add parse_inr cases for '₹1.5 lakh' and 'INR 1,00,000/-' from real SMS samples." if run.fixed_by
+        next=("Check gateway v2's amount format before it ships (strings, not floats?)." if run.fixed_by
               else f"Find a fix for {BUG} that also passes the new cases; do not re-apply {', '.join(run.tried)} as-is."),
         broken=(f"Dead ends tried this session: {', '.join(dead)}." if dead else "Nothing known broken.")
         + ("" if run.fixed_by else " The bug is still open."),

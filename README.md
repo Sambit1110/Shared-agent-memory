@@ -104,19 +104,26 @@ export GENIFFY_SPACE=team_ps05_demo
 python demo/run_demo.py all
 ```
 
+The bug is in [demo/ledger_app/money.py](demo/ledger_app/money.py): a split-bill ledger is off by a paisa,
+because the payment gateway sends amounts as floats and `to_paise()` does `int(amount * 100)` (`1.15 * 100` is
+`114.999…`). [test_money.py](demo/ledger_app/test_money.py) expects whole paise, with half a paisa rounding away
+from zero, as the bank does.
+
 This runs four scenes:
-1. **SAVE.** Agent A ("Claude Code") hits the `inr-parse` bug in [demo/inr_app](demo/inr_app). It tries
-   `strip-rupee-sign` (fails on `-₹50`), then `float-regex` (fails on `Rs. 99.99`), then `regex-extract` (passes). It records
-   each outcome and leaves a handoff.
+1. **SAVE.** Agent A ("Claude Code") reproduces the bug and tries `round-float`, i.e. `round(amount * 100)`.
+   That fails on `1.005`, because the float is `100.4999…` and `round` uses banker's rounding. Next it tries
+   `decimal-from-float`, which reuses the existing `as_decimal()` helper and rounds half up. That fails too:
+   `Decimal(1.005)` is `1.00499…`. Then `decimal-str-half-up`, i.e. `Decimal(str(amount))` rounded half up,
+   passes. The three fixes are in [demo/fixes](demo/fixes). Agent A records each outcome and leaves a handoff.
 2. **BASELINE.** A fresh Agent B ("Cursor") with memory OFF repeats both dead ends.
 3. **RETURN · RETRIEVE · CONTINUE.** The same fresh Agent B with memory ON reads the briefing. It finds A's attempts
    by searching for the error, skips both dead ends and applies the working fix first.
 4. **Counter:**
 
 ```
-                          memory OFF       memory ON   saved
-  fix attempts                     3               1       2
-  test runs                        4               2       2
+                                    memory OFF             memory ON   saved
+  fix attempts                               3                     1       2
+  test runs                                  4                     2       2
   ► Memory saved 2 of 3 fix attempts (67%)
 ```
 
@@ -126,13 +133,14 @@ Then:
 python demo/run_demo.py regress
 ```
 
-A week later, a new SMS format (`₹1.5 lakh`) breaks the remembered fix. Agent C ("Codex") tries it first, sees it
-fail, records `FIX STOPPED WORKING` and calls **`correct()`** on the learned "works" memory.
+A week later, gateway v2 starts sending amounts as strings like `"1,005.50"`, which breaks the remembered fix.
+Agent C ("Codex") tries it first, sees it fail, records `FIX STOPPED WORKING` and calls **`correct()`** on the
+learned "this is the working fix" memory.
 
 To see what the team space remembers, or to erase it:
 
 ```bash
-python -m teammem context "What do we know about the INR parser bug?"
+python -m teammem context "What do we know about the paise-rounding bug?"
 ```
 
 ```bash
@@ -142,17 +150,44 @@ python demo/run_demo.py reset --yes
 The erase cannot be undone and needs your whole-account key.
 
 **What is real and what is scripted.** Every test run is real (`python -m unittest` in a fresh copy of the
-buggy app), and every memory read and write goes to Geniffy. Only *which fix to try next* is scripted, the way a
-fresh agent tends to try the smallest change first, so the counter is the same each run.
+buggy app), and every memory read and write goes to Geniffy. Only *which fix to try next* is scripted, so the
+counter is the same each run. The order follows what real agents did, below.
+
+## What real agents did
+
+We ran real Claude Code (`claude -p`) as Agent A, connected over MCP with a teammate key limited to `team_ps05`.
+Each run used the same prompt: "the ledger is off by a paisa … make the smallest plausible change first, run the
+tests after every change, follow AGENTS.md".
+
+| Run | Bug | Model | Fixes that failed | What it saved |
+|---|---|---|---|---|
+| 1 | paisa rounding | Opus 5.5 | **1**: `round(amount * 100)` failed the half-paisa cases | `DEAD END` + `WORKING FIX` notes in the AGENTS.md format, and a handoff |
+| 2 | paisa rounding | Haiku 5.5 | 0: went straight to `Decimal(str(amount))` | `WORKING FIX` and a handoff |
+| 3 | earlier rupee-parsing bug | Opus 5.5 | 0: fixed it in two small steps | `WORKING FIX` and a handoff |
+
+In every run the agent followed the protocol: `briefing` first, then `search` and `skills` before each fix,
+notes with the exact `[attempt …]` tag, and a handoff under the key `handoff:demo`.
+
+Current models read the code and tests before editing, so they rarely fall into textbook traps. On a small bug,
+dead ends are real but not guaranteed. That's why the counter comes from the scripted run.
+
+Two more things we learned:
+- **Over MCP alone, Geniffy saves only the notes, not the session.** Skills, failed attempts and Review need saved
+  sessions, so for those, run each agent with its Geniffy plugin and a teammate key in `GENIFFY_API_KEY`.
+- **Deleting a space's notes leaves its project summary.** The briefing's "where things stand" summary for a project
+  stays until a newer session updates it. Erase the space for a truly clean start.
 
 ### For the 3-minute video, with real agents
-1. Claude Code: "Fix bug inr-parse in demo/inr_app; follow AGENTS.md." It calls `briefing`, works through the
-   fixes, records dead ends with `remember`, and ends with a handoff.
-2. Close it. Open **Cursor** (a different tool) on the same repo: "parse_inr crashes on bank SMS amounts, fix it."
-   Show its `briefing` / `search` calls bringing back A's dead ends and the handoff, and Cursor going straight to
-   the working fix.
-3. Cut to `python demo/run_demo.py counter` for the number. Show Skills → Review with a learned skill waiting
-   for approval.
+1. Make a teammate key per agent, for example `python -m teammem keys create --name agent-a`, and start each agent
+   from a shell where `GENIFFY_API_KEY` is that key.
+2. **Agent A, in Claude Code:** "Our split-bill ledger is off by a paisa on some payments from the gateway.
+   to_paise() in demo/ledger_app/money.py is where it goes wrong. Make test_money pass. Work in small steps: smallest
+   plausible change first, run the tests after every change. Follow AGENTS.md; the bug's name is paise-rounding."
+   Show its `briefing`, its `round()` attempt failing, the `DEAD END` note, the fix, and the handoff.
+3. **Agent B, in Cursor** (a different tool) on a fresh checkout, same report. Show `briefing` / `search`
+   returning A's dead end and handoff, and Cursor going straight to `Decimal(str(amount))`.
+4. Cut to `python demo/run_demo.py counter` for the number, then `regress` for `correct()`. Show Skills → Review
+   with approval turned on.
 
 ## Checklist
 - [x] Save, return, retrieve, continue: scenes 1 and 3, and the real-agent video flow

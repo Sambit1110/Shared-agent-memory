@@ -1,14 +1,14 @@
 """teammem CLI: the shell fallback for agents without MCP, and the admin tools for the team.
 
-    python -m teammem brief "fix the INR parser"           # briefing() at session start
-    python -m teammem search "InvalidOperation parse_inr"  # what was tried before
-    python -m teammem dead-end --bug inr-parse --fix strip-rupee-sign --what "..." --why "..."
-    python -m teammem worked   --bug inr-parse --fix regex-extract    --what "..." --why "..."
+    python -m teammem brief "ledger off by a paisa"        # briefing() at session start
+    python -m teammem search "to_paise AssertionError 100 != 101"  # what was tried before
+    python -m teammem dead-end --bug paise-rounding --fix round-float --what "..." --why "..."
+    python -m teammem worked   --bug paise-rounding --fix decimal-str-half-up --what "..." --why "..."
     python -m teammem handoff --done "..." --next "..." --broken "..."
     python -m teammem remember "Decision: amounts are Decimal, never float"
     python -m teammem context "What do we know about the INR parser?"   # What do you remember?
     python -m teammem list
-    python -m teammem correct 42 "regex-extract no longer handles '1.5 lakh'"
+    python -m teammem correct 42 "decimal-str-half-up fails on gateway v2 strings like '1,005.50'"
     python -m teammem keys create --name Priya --expires 2027-01-31     # whole-account key needed
     python -m teammem keys list
     python -m teammem forget --yes                                      # erase the team space
@@ -44,7 +44,7 @@ def main(argv=None) -> int:
     for name in ("dead-end", "worked", "stopped-working"):
         s = sub.add_parser(name, help=f"record a fix attempt ({name})")
         s.add_argument("--bug", required=True)
-        s.add_argument("--fix", required=True, help="short slug for the fix, e.g. strip-rupee-sign")
+        s.add_argument("--fix", required=True, help="short slug for the fix, e.g. round-float")
         s.add_argument("--what", required=True, help="what the fix does")
         s.add_argument("--why", required=True, help="the error or proof")
         s.add_argument("--project", default="demo")

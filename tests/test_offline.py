@@ -39,17 +39,17 @@ class SharedMemoryFlow(unittest.TestCase):
 
     def test_fresh_agent_skips_dead_ends_and_counter_shows_savings(self):
         a = self.quiet(agent.solve, "agent-a", "Agent A", "Claude Code", agent.GeniffyMemory("Agent A"))
-        self.assertEqual(a.tried, ["strip-rupee-sign", "float-regex", "regex-extract"])
-        self.assertEqual(a.fixed_by, "regex-extract")
+        self.assertEqual(a.tried, ["round-float", "decimal-from-float", "decimal-str-half-up"])
+        self.assertEqual(a.fixed_by, "decimal-str-half-up")
 
         off = self.quiet(agent.solve, "agent-b-off", "Agent B", "Cursor", agent.NoMemory())
         on = self.quiet(agent.solve, "agent-b-on", "Agent B", "Cursor", agent.GeniffyMemory("Agent B"))
 
         self.assertEqual(off.fix_attempts, 3)            # memory off: repeats both dead ends
         self.assertEqual(on.fix_attempts, 1)             # memory on: straight to the working fix
-        self.assertEqual(on.tried, ["regex-extract"])
-        self.assertEqual(sorted(on.skipped), ["float-regex", "strip-rupee-sign"])
-        self.assertEqual(on.fixed_by, "regex-extract")
+        self.assertEqual(on.tried, ["decimal-str-half-up"])
+        self.assertEqual(sorted(on.skipped), ["decimal-from-float", "round-float"])
+        self.assertEqual(on.fixed_by, "decimal-str-half-up")
         self.assertIn("HANDOFF", on.briefing)           # B's briefing carried A's handoff
 
     def test_handoff_has_done_next_broken_and_replaces_the_last(self):
@@ -70,15 +70,15 @@ class SharedMemoryFlow(unittest.TestCase):
 
     def test_fix_that_stops_working_is_corrected(self):
         self.quiet(agent.solve, "agent-a", "Agent A", "Claude Code", agent.GeniffyMemory("Agent A"))
-        extra = [os.path.join(ROOT, "demo", "regression", "test_inr_lakh.py")]
+        extra = [os.path.join(ROOT, "demo", "regression", "test_money_v2.py")]
         c = self.quiet(agent.solve, "agent-c", "Agent C", "Codex", agent.GeniffyMemory("Agent C"), extra_tests=extra)
-        self.assertEqual(c.tried, ["regex-extract"])     # trusted memory first, dead ends still skipped
+        self.assertEqual(c.tried, ["decimal-str-half-up"])     # trusted memory first, dead ends still skipped
         self.assertIsNone(c.fixed_by)
         space = self.fake.space(SPACE)
         self.assertEqual(len(space.corrections), 1)
         self.assertIn("no longer works", space.corrections[0][1])
-        found = memory.known_attempts(None, bug=agent.BUG, error="x", candidates=["regex-extract"])
-        self.assertEqual(found["regex-extract"]["result"], "stopped_working")
+        found = memory.known_attempts(None, bug=agent.BUG, error="x", candidates=["decimal-str-half-up"])
+        self.assertEqual(found["decimal-str-half-up"]["result"], "stopped_working")
 
     def test_forget_erases_the_team_space(self):
         memory.remember(None, "Decision: amounts are Decimal")
