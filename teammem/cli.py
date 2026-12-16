@@ -12,6 +12,9 @@
     python -m teammem keys create --name Priya --expires 2027-01-31     # whole-account key needed
     python -m teammem keys list
     python -m teammem forget --yes                                      # erase the team space
+    python -m teammem init                    # connect this project's agents: MCP configs, AGENTS.md, Claude Code hooks
+    python -m teammem doctor                  # check every link: key, space, MCP, configs, hooks
+    python -m teammem hook session-start      # run by Claude Code itself (installed by init)
 """
 from __future__ import annotations
 
@@ -27,8 +30,15 @@ def _agent() -> str:
     return os.environ.get("TEAMMEM_AGENT", "agent")
 
 
+def _project(given=None) -> str:
+    """The same project name the hooks use: --project, else TEAMMEM_PROJECT, else this folder's name."""
+    return given or os.environ.get("TEAMMEM_PROJECT") or os.path.basename(os.getcwd())
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    exported = bool(os.environ.get("GENIFFY_API_KEY"))  # before .env: what an agent started from this shell sees
+    os.environ.setdefault("TEAMMEM_KEY_EXPORTED", "1" if exported else "0")  # for the hooks
     memory.load_dotenv()
     p = argparse.ArgumentParser(prog="teammem", description="Shared Geniffy memory for coding agents")
     p.add_argument("--space", default=None, help=f"team space (default: $GENIFFY_SPACE or {memory.DEFAULT_SPACE})")
@@ -47,13 +57,13 @@ def main(argv=None) -> int:
         s.add_argument("--fix", required=True, help="short slug for the fix, e.g. round-float")
         s.add_argument("--what", required=True, help="what the fix does")
         s.add_argument("--why", required=True, help="the error or proof")
-        s.add_argument("--project", default="demo")
+        s.add_argument("--project", help="default: $TEAMMEM_PROJECT or this folder's name")
 
     s = sub.add_parser("handoff", help="end-of-session handoff: done, next, broken")
     s.add_argument("--done", required=True)
     s.add_argument("--next", required=True)
     s.add_argument("--broken", required=True)
-    s.add_argument("--project", default="demo")
+    s.add_argument("--project", help="default: $TEAMMEM_PROJECT or this folder's name")
 
     s = sub.add_parser("remember", help="save a short decision or note")
     s.add_argument("text")
@@ -78,8 +88,25 @@ def main(argv=None) -> int:
     s = sub.add_parser("forget", help="erase the whole team space (cannot be undone)")
     s.add_argument("--yes", action="store_true", help="required: confirms the erase")
 
+    s = sub.add_parser("init", help="connect this project's agents to the team space (safe to run again)")
+    s.add_argument("--dir", default=".", help="project folder (default: here)")
+    s.add_argument("--tools", default="claude,cursor,codex,opencode", help="MCP configs to write")
+    s.add_argument("--no-hooks", action="store_true", help="skip the Claude Code hooks")
+
+    s = sub.add_parser("doctor", help="check the key, the space, the MCP connection, configs and hooks")
+    s.add_argument("--dir", default=".", help="project folder (default: here)")
+
+    s = sub.add_parser("hook", help="run by Claude Code hooks; reads the hook's JSON on stdin")
+    s.add_argument("event", choices=["session-start", "prompt", "session-end"])
+
     a = p.parse_args(argv)
     team = a.space
+
+    if a.cmd == "hook":
+        from . import hooks
+        return hooks.run(a.event)
+    if a.cmd in ("init", "doctor"):
+        return _setup(a, exported)
 
     if a.cmd == "brief":
         print(memory.recall(team, a.task, project=a.project))
@@ -96,10 +123,10 @@ def main(argv=None) -> int:
     elif a.cmd in ("dead-end", "worked", "stopped-working"):
         result = {"dead-end": "failed", "worked": "worked", "stopped-working": "stopped_working"}[a.cmd]
         src = memory.record_attempt(team, bug=a.bug, fix=a.fix, result=result, what=a.what, why=a.why,
-                                    agent=_agent(), project=a.project)
+                                    agent=_agent(), project=_project(a.project))
         print(f"saved {result}: {a.bug}/{a.fix} (source {src.id})")
     elif a.cmd == "handoff":
-        src = memory.handoff(team, agent=_agent(), done=a.done, next=a.next, broken=a.broken, project=a.project)
+        src = memory.handoff(team, agent=_agent(), done=a.done, next=a.next, broken=a.broken, project=_project(a.project))
         print(f"handoff saved (source {src.id})")
     elif a.cmd == "remember":
         src = memory.remember(team, a.text, title=a.title)
@@ -129,6 +156,32 @@ def main(argv=None) -> int:
         memory.forget(team)
         print("Team space erased.")
     return 0
+
+
+def _setup(a, exported: bool) -> int:
+    from . import install
+
+    if a.space:
+        os.environ["GENIFFY_SPACE"] = a.space
+    if a.cmd == "init":
+        try:
+            changed = install.init(a.dir, tools=[t.strip() for t in a.tools.split(",") if t.strip()],
+                                   hooks=not a.no_hooks)
+        except install.InitError as e:
+            print(f"init stopped: {e}")
+            return 1
+        print("Changed: " + (", ".join(changed) if changed else "nothing (already set up)"))
+        print(f"Agents found on this machine: {', '.join(install.installed_tools()) or 'none'}")
+        print("Next: put your teammate key in .env as GENIFFY_API_KEY (never commit it), then run `teammem doctor`.")
+        return 0
+    memory.load_dotenv(os.path.join(a.dir, ".env"))
+    marks = {install.OK: "  ok  ", install.WARN: " warn ", install.FAIL: " FAIL "}
+    checks = install.doctor(a.dir, exported)
+    for status, message in checks:
+        print(f"[{marks[status]}] {message}")
+    failed = sum(1 for s, _ in checks if s == install.FAIL)
+    print(f"\n{failed} problem(s) to fix." if failed else "\nAll set: agents here share the team space.")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

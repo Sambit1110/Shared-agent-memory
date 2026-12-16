@@ -23,8 +23,10 @@ different tool fixes the same bug in **1 fix attempt instead of 3**.
                        one Geniffy space: team_ps05   (Review: a person approves learned skills)
 ```
 
-The agents need no app code. They connect over MCP and follow [AGENTS.md](AGENTS.md). The Python package
-here is for the team's admin tasks (keys, forget), a shell fallback for agents, and a reproducible demo with a counter.
+The agents need no app code. They connect over MCP and follow [AGENTS.md](AGENTS.md). In Claude Code, hooks make it
+automatic: the briefing arrives on its own, and each session is saved when it ends. The Python package sets this
+up in any project (`teammem init`), checks it (`teammem doctor`), handles the team's admin tasks (keys, forget),
+gives agents a shell fallback, and runs a reproducible demo with a counter.
 
 ## Where Geniffy is used
 
@@ -33,7 +35,9 @@ here is for the team's admin tasks (keys, forget), a shell fallback for agents, 
 | [teammem/memory.py](teammem/memory.py) | **The only file that calls Geniffy.** `space_for`, `recall` (briefing), `remember`, `forget`, plus `record_attempt` / `known_attempts` (dead ends via `search_full` + exact `sources.get(external_id=)`), `handoff`, `correct` (`memories.correct`), `context`, `save_run` (`session().save` → Geniffy learns skills and attempts), `match_skills`, `make_key` (`space(team).keys.create`). Logs the X-Request-ID on errors. |
 | [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) | The session protocol every agent follows: briefing first, search before a fix, record dead ends, correct, handoff. |
 | [.mcp.json](.mcp.json), [.cursor/mcp.json](.cursor/mcp.json), [.codex/config.toml](.codex/config.toml), [opencode.json](opencode.json) | The Geniffy MCP server for each tool. The key comes from `GENIFFY_API_KEY` in the environment and is never written in the file. |
-| [teammem/cli.py](teammem/cli.py) | `python -m teammem brief/search/dead-end/worked/handoff/context/list/correct/keys/forget`. |
+| [teammem/hooks.py](teammem/hooks.py) | Claude Code hooks. **SessionStart**: the briefing goes into the agent's context. **First prompt**: `search_full` with the task, so the matching dead ends and fixes come in before any code is read. **SessionEnd**: the transcript, secrets removed, goes to `session().save` so Review and skills have something to learn from, plus a handoff if the agent edited files and left none. |
+| [teammem/install.py](teammem/install.py) | `teammem init` writes the MCP configs, AGENTS.md, CLAUDE.md, the hooks and .gitignore, merging with what is there. `teammem doctor` checks the key (`me()`), its space, the MCP handshake, each config and the hooks. |
+| [teammem/cli.py](teammem/cli.py) | `teammem init/doctor/brief/search/dead-end/worked/handoff/context/list/correct/keys/forget`. |
 | [demo/agent.py](demo/agent.py), [demo/run_demo.py](demo/run_demo.py) | Scripted agents that follow AGENTS.md against a real bug, with memory ON and OFF, and the counter. |
 | [tests/test_live.py](tests/test_live.py) | Live round trip: write → `sources.wait` → briefing finds it → erase the space. |
 
@@ -46,8 +50,10 @@ python3 -m venv .venv && source .venv/bin/activate
 ```
 
 ```bash
-pip install -r requirements.txt
+pip install -e .
 ```
+
+This installs the `teammem` command. From a clone, `python -m teammem` works too.
 
 ```bash
 cp .env.example .env
@@ -58,25 +64,44 @@ Sign up at https://geniffy.com/app?signup=1 and create **your** key at https://g
 `.env` as `GENIFFY_API_KEY`. Then make a key for each teammate, limited to the team space:
 
 ```bash
-python -m teammem keys create --name Priya --expires 2027-01-31
+teammem keys create --name Priya --expires 2027-01-31
 ```
 
 The key is printed once. Send it to the teammate privately. They put it in **their own** `.env` / shell as
-`GENIFFY_API_KEY`. List the keys with `python -m teammem keys list`.
+`GENIFFY_API_KEY`. List the keys with `teammem keys list`.
 
 Then turn on **Approve everything first** in Skills → Review for `team_ps05`: https://geniffy.com/app/skills/review.
 Skills Geniffy learns from sessions wait there until a person approves them.
 
-### 2. Each teammate: connect your agent with your teammate key
-Export the key in the shell you start the agent from. MCP configs read the environment, not `.env`:
+### 2. Each teammate: connect your project
+In the project your agents work on, not this repo:
+
+```bash
+teammem init
+```
+
+```bash
+teammem doctor
+```
+
+`init` writes the geniffy MCP server for Claude Code, Cursor, Codex and OpenCode, adds the protocol to AGENTS.md
+in a marked block, and installs the Claude Code hooks in `.claude/settings.local.json`. It keeps your other servers,
+hooks and rules, and running it again changes nothing. It never writes a key: put your teammate key in `.env` as
+`GENIFFY_API_KEY`, then run `doctor`. It checks every link and says how to fix a broken one. The usual problem:
+the key is in `.env` but not exported, so every MCP call fails with a 401. Start your agent from a shell where it is
+exported:
 
 ```bash
 set -a; source .env; set +a
 ```
 
-Pick **one** of the two routes per tool:
+The Claude Code hooks read `.env` themselves, so the briefing still arrives when MCP can't connect. In that case,
+the briefing tells the agent to use the shell fallback for the session. Set `TEAMMEM_SAVE_SESSIONS=0` in `.env`
+to keep sessions from being saved, and `TEAMMEM_PROJECT` to name the project (default: the folder's name).
 
-- **MCP config (already in this repo).** Claude Code reads [.mcp.json](.mcp.json), Cursor
+Two routes per tool:
+
+- **MCP config (written by `teammem init`).** Claude Code reads [.mcp.json](.mcp.json), Cursor
   [.cursor/mcp.json](.cursor/mcp.json), OpenCode [opencode.json](opencode.json). Codex reads
   [.codex/config.toml](.codex/config.toml) once the folder is trusted, or copy that block into `~/.codex/config.toml`.
   In Claude Code, `/mcp` should show `geniffy` connected.
@@ -191,9 +216,20 @@ the second agent saved **1 fix attempt and 2 test runs**. This is one run, so th
 
 Two more things we learned:
 - **Over MCP alone, Geniffy saves only the notes, not the session.** Skills, failed attempts and Review need saved
-  sessions, so for those, run each agent with its Geniffy plugin and a teammate key in `GENIFFY_API_KEY`.
+  sessions. In Claude Code, teammem's SessionEnd hook now saves them. For the other tools, use their Geniffy plugin
+  with a teammate key in `GENIFFY_API_KEY`.
 - **Deleting a space's notes leaves its project summary.** The briefing's "where things stand" summary for a project
   stays until a newer session updates it. Erase the space for a truly clean start.
+
+### Hooks, tested live
+In a fresh project, after `teammem init`, we ran real Claude Code (Haiku 5.5) with **no MCP server at all** and the
+key only in `.env`, so memory could reach the agent only through the hooks. The space held one `DEAD END`
+(`round-float`).
+- **Run 1.** The agent said "Team memory says `round(amount * 100)` already failed, so I'll skip that". It fixed
+  the bug, then recorded the working fix and a handoff through the shell fallback the briefing pointed it to. The
+  SessionEnd hook saved the whole session (16 messages) to the space.
+- **Run 2,** on the buggy code again. The hooks brought in the dead end and the working fix. The agent applied the
+  fix with one edit, and the tests passed the first time.
 
 ### For the 3-minute video, with real agents
 1. Erase the space so the agents start blank (`python -m teammem --space team_ps05 forget --yes`; this also revokes keys limited to

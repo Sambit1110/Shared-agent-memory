@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 demo/.runs/
 video/
+
+# teammem: keys stay out of git
+.claude/settings.local.json
+*.egg-info/
