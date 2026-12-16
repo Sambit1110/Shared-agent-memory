@@ -171,6 +171,24 @@ notes with the exact `[attempt …]` tag, and a handoff under the key `handoff:d
 Current models read the code and tests before editing, so they rarely fall into textbook traps. On a small bug,
 dead ends are real but not guaranteed. That's why the counter comes from the scripted run.
 
+### Cross-tool run: Claude Code, then OpenCode
+Then two real agents in two different tools ran on the paisa bug, one after the other. Each had its own
+teammate key limited to `team_ps05` and its own fresh checkout, and both got the same prompt.
+
+| | Agent A: Claude Code (Opus 5.5) | Agent B: OpenCode (`big-pickle`) |
+|---|---|---|
+| memory at start | empty | A's 3 notes |
+| fix attempts | 2: `round()` failed, then `Decimal(str(amount))` passed | **1**: `Decimal(str(amount))` passed |
+| test runs | 3 | **1** |
+| dead ends repeated | n/a | **0**: it skipped `round()` because memory marked it a dead end |
+| time | 40 s | 52 s |
+
+Agent A called `briefing`, `search` and `skills`. It hit the `round()` dead end and saved a `DEAD END`, a
+`WORKING FIX` and a handoff. Agent B's `briefing` and `search` returned those notes, and it said so ("Memory shows a
+WORKING FIX (decimal-str-half-up) and a DEAD END (round-float)"). It skipped `round()` and applied the working fix
+first. Then it saved its own `WORKING FIX` and replaced the handoff under the same `handoff:demo` key. With memory
+the second agent saved **1 fix attempt and 2 test runs**. This is one run, so the number may differ next time.
+
 Two more things we learned:
 - **Over MCP alone, Geniffy saves only the notes, not the session.** Skills, failed attempts and Review need saved
   sessions, so for those, run each agent with its Geniffy plugin and a teammate key in `GENIFFY_API_KEY`.
@@ -178,14 +196,17 @@ Two more things we learned:
   stays until a newer session updates it. Erase the space for a truly clean start.
 
 ### For the 3-minute video, with real agents
-1. Make a teammate key per agent, for example `python -m teammem keys create --name agent-a`, and start each agent
-   from a shell where `GENIFFY_API_KEY` is that key.
+1. Erase the space so the agents start blank (`python -m teammem --space team_ps05 forget --yes`; this also revokes keys limited to
+   it). Make a teammate key per agent, for example `python -m teammem --space team_ps05 keys create --name agent-a`, and start each
+   agent in its own fresh checkout from a shell where `GENIFFY_API_KEY` is that key. The first time interactive
+   Claude Code opens the folder, it asks you to approve the `geniffy` server from `.mcp.json`.
 2. **Agent A, in Claude Code:** "Our split-bill ledger is off by a paisa on some payments from the gateway.
    to_paise() in demo/ledger_app/money.py is where it goes wrong. Make test_money pass. Work in small steps: smallest
    plausible change first, run the tests after every change. Follow AGENTS.md; the bug's name is paise-rounding."
    Show its `briefing`, its `round()` attempt failing, the `DEAD END` note, the fix, and the handoff.
-3. **Agent B, in Cursor** (a different tool) on a fresh checkout, same report. Show `briefing` / `search`
-   returning A's dead end and handoff, and Cursor going straight to `Decimal(str(amount))`.
+3. **Agent B, in OpenCode** (a different tool; Cursor or Codex work the same way) on a fresh checkout, same
+   report. Show `briefing` / `search` returning A's dead end and handoff, and Agent B skipping `round()` and going
+   straight to `Decimal(str(amount))`.
 4. Cut to `python demo/run_demo.py counter` for the number, then `regress` for `correct()`. Show Skills → Review
    with approval turned on.
 
