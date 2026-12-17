@@ -254,3 +254,6 @@ key only in `.env`, so memory could reach the agent only through the hooks. The 
 - [x] `GENIFFY_API_KEY` only in the terminal and server-side code; `.env` is git-ignored; [.env.example](.env.example) included
 - [x] Test data only: the demo stores bug notes, never keys or personal data
 - [x] Bonus: `correct()` when a fix stops working, `forget`, and Review turned on for the team space (manual toggle, step 1)
+
+## License
+[MIT](LICENSE). Geniffy itself is a separate service with its own terms.
