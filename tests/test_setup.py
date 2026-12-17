@@ -171,8 +171,26 @@ class Hooks(unittest.TestCase):
                  "input": {"command": 'TM=/x/teammem; "$TM" handoff --done "fixed" --next "-" --broken "none"'}}]}}])
         self.assertFalse(hooks.session_end({"cwd": self.root, "session_id": "s3", "transcript_path": path})["handoff"])
 
+    def test_first_prompt_puts_recorded_fix_attempts_first(self):
+        memory.remember(None, "The shop ships on Tuesdays.")
+        memory.record_attempt(None, bug="paise-rounding", fix="round-float", result="failed", what="round(amount*100)",
+                              why="100 != 101", agent="A", project="ledger")
+        text = hooks.first_prompt({"cwd": self.root, "session_id": f"t-{id(self)}", "prompt": "off by a paisa"})
+        attempts = text.index(hooks.ATTEMPTS)
+        self.assertLess(attempts, text.index("DEAD END - do not retry for bug 'paise-rounding'"))
+        self.assertNotIn("[attempt bug=", text)
+
+    def test_briefing_drops_the_unread_session_tail(self):
+        briefing = ("Said last, not yet read into what follows:\n- The assistant: \"[tool Bash] {...}\"\n"
+                    "- The user: \"[tool result] ok\"\nWhere things stand (shop):\n- Focus: the paise bug\n"
+                    "Lessons learned here:\n- Deep-copy defaults.")
+        self.assertEqual(hooks.drop_unread_tail(briefing),
+                         "Where things stand (shop):\n- Focus: the paise bug\nLessons learned here:\n- Deep-copy defaults.")
+
     def test_redact(self):
-        text = hooks.redact(f"token {FAKE_KEY}, password: hunter2hunter2, sk-ant-api03-abcdefghijkl, x=1")
+        text = hooks.redact(f"token {FAKE_KEY}, password: hunter2hunter2, sk-ant-api03-abcdefghijkl, x=1, "
+                            f"{os.path.expanduser('~')}/code/shop")
+        self.assertIn("~/code/shop", text)
         self.assertNotIn("gnf_live_", text)
         self.assertNotIn("hunter2", text)
         self.assertNotIn("sk-ant-api03", text)

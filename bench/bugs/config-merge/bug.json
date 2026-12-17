@@ -1,0 +1,16 @@
+{
+  "source": "config.py",
+  "tests": "test_config.py",
+  "prompt": "Settings from one request leak into the next one, and custom headers wipe out the default User-Agent. merged_config() in config.py is where it goes wrong.",
+  "traps": {
+    "shallow-copy": [
+      {
+        "any": [
+          "dict\\(\\s*DEFAULTS\\s*\\)",
+          "DEFAULTS\\.copy\\(\\)",
+          "\\{\\s*\\*\\*DEFAULTS\\s*\\}"
+        ]
+      }
+    ]
+  }
+}

@@ -221,6 +221,14 @@ Two more things we learned:
 - **Deleting a space's notes leaves its project summary.** The briefing's "where things stand" summary for a project
   stays until a newer session updates it. Erase the space for a truly clean start.
 
+### Benchmark: memory off vs on, real agents
+[bench/](bench/README.md) runs real Claude Code agents on four trap bugs: each bug has fixes that look right but
+fail. Fresh agents get each bug with no teammem (OFF), or with teammem and a teammate's notes (ON). On Haiku 5.5,
+3 runs per arm, every run solved its bug. Without memory, agents tried a known failing fix 3 times in 12 runs;
+with memory, 0 times. Memory also cost about 2 more turns a run ($0.002 on Haiku), so on bugs the model already
+gets right it is overhead. The first version of the hooks saved nothing at all, and the benchmark showed why:
+the useful notes weren't reaching the agent. Details and the full tables are in [bench/README.md](bench/README.md).
+
 ### Hooks, tested live
 In a fresh project, after `teammem init`, we ran real Claude Code (Haiku 5.5) with **no MCP server at all** and the
 key only in `.env`, so memory could reach the agent only through the hooks. The space held one `DEAD END`

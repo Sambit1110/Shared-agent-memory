@@ -1,0 +1,24 @@
+{
+  "source": "money.py",
+  "tests": "test_money.py",
+  "prompt": "Our split-bill ledger is off by a paisa on some payments from the gateway. to_paise() in money.py is where it goes wrong.",
+  "traps": {
+    "round-float": [
+      {
+        "any": [
+          "round\\(\\s*amount\\s*\\*\\s*100"
+        ]
+      }
+    ],
+    "decimal-from-float": [
+      {
+        "any": [
+          "(?<!str\\()\\bamount\\)\\)?\\s*\\.quantize"
+        ],
+        "none": [
+          "str\\(\\s*amount"
+        ]
+      }
+    ]
+  }
+}

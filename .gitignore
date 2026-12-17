@@ -10,3 +10,4 @@ video/
 # teammem: keys stay out of git
 .claude/settings.local.json
 *.egg-info/
+bench/results/*/logs/

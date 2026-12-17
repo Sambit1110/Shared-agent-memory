@@ -46,6 +46,19 @@ def load_dotenv(path: str = ".env") -> None:
                 os.environ.setdefault(name.strip(), value.strip().strip('"').strip("'"))
 
 
+def read_only() -> bool:
+    """TEAMMEM_READ_ONLY=1: searches and briefings work, saves are skipped. For benchmarks (every run sees the
+    same memory) and for trying teammem on a team space without changing it."""
+    return os.environ.get("TEAMMEM_READ_ONLY", "") == "1"
+
+
+def _not_saved(title: Optional[str] = None, labels: Optional[Dict[str, str]] = None):
+    from types import SimpleNamespace
+
+    log.info("read-only: not saved")
+    return SimpleNamespace(id="read-only (not saved)", title=title or "", labels=dict(labels or {}), status="read-only")
+
+
 def team_space() -> str:
     """The team's space name, e.g. team_ps05. Set GENIFFY_SPACE to change it."""
     return os.environ.get("GENIFFY_SPACE", DEFAULT_SPACE).strip() or DEFAULT_SPACE
@@ -94,6 +107,8 @@ def recall(team: Optional[str], cue: str, project: Optional[str] = None, budget_
 def remember(team: Optional[str], text: str, *, title: Optional[str] = None, external_id: Optional[str] = None,
              labels: Optional[Dict[str, str]] = None, wait: bool = False):
     """Save one short note to the team space. Returns the Source. wait=True blocks until it is learned (≤ ~1 min)."""
+    if read_only():
+        return _not_saved(title, labels)
     mem = space_for(team)
     src = _logged("remember", mem.memories.add, text, title=title, external_id=external_id, labels=labels)
     if wait:
@@ -176,6 +191,8 @@ def find_memory_about(team: Optional[str], query: str, must_contain: str, prefer
 
 def correct(team: Optional[str], memory_id: int, text: str) -> Dict[str, Any]:
     """A memory is wrong (e.g. a fix stopped working): mark it and learn the right one. History is kept."""
+    if read_only():
+        return {"read_only": True}
     return _logged("correct", space_for(team).memories.correct, int(memory_id), text)
 
 
@@ -209,6 +226,8 @@ def list_memories(team: Optional[str], limit: int = 50):
 def save_run(team: Optional[str], run_id: str, messages: List[Dict[str, Any]], *, title: str, project: str = "demo"):
     """Save an agent's transcript (tool calls and results included). From runs like this Geniffy learns
     skills and attempts; with Review on, a person approves a skill before teammates' agents get it."""
+    if read_only():
+        return _not_saved(title)
     return _logged("session.save", space_for(team).session(run_id, title=title, labels={"project": project}).save,
                    messages)
 

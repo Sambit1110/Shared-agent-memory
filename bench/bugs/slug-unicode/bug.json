@@ -1,0 +1,28 @@
+{
+  "source": "slugs.py",
+  "tests": "test_slugs.py",
+  "prompt": "Product URLs come out mangled for titles with accents and other non-English letters. slugify() in slugs.py is where it goes wrong.",
+  "traps": {
+    "ascii-ignore": [
+      {
+        "any": [
+          "encode\\(\\s*['\\\"]ascii"
+        ],
+        "none": [
+          "normalize"
+        ]
+      }
+    ],
+    "nfkd-without-casefold": [
+      {
+        "any": [
+          "normalize\\("
+        ],
+        "none": [
+          "casefold",
+          "replace\\(\\s*['\\\"](ß|\\\\xdf|\\\\u00df)"
+        ]
+      }
+    ]
+  }
+}

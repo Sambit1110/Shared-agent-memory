@@ -47,6 +47,9 @@ def redact(text: str) -> str:
     """Take keys, tokens and passwords out of text before it is saved anywhere."""
     for pattern in _SECRETS:
         text = pattern.sub("[redacted]", text)
+    home = os.path.expanduser("~")
+    if len(home) > 1:  # /Users/<name>/... says who you are; ~/... does not
+        text = text.replace(home, "~")
     return _ASSIGNED.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", text)
 
 
@@ -88,6 +91,23 @@ def _not_exported_note() -> str:
 
 # ── SessionStart ─────────────────────────────────────────────────────────────────────────────
 
+UNREAD = "Said last, not yet read"
+
+
+def drop_unread_tail(briefing: str) -> str:
+    """Leave out the briefing's "Said last, not yet read" section: the raw tail of the last saved session (tool
+    calls, paths), which crowds out the lessons and notes. What it says is learned into the rest soon after."""
+    out, skipping = [], False
+    for line in briefing.splitlines():
+        if line.startswith(UNREAD):
+            skipping = True
+            continue
+        if skipping and line.strip() and not line.startswith((" ", "-")):
+            skipping = False
+        if not skipping:
+            out.append(line)
+    return "\n".join(out).strip()
+
 
 def session_start(data: Dict[str, Any]) -> str:
     env = _prepare(data)
@@ -95,7 +115,7 @@ def session_start(data: Dict[str, Any]) -> str:
         return NO_KEY
     cue = (f"Start of a coding session on project {env['project']}: the latest handoff (done, next, broken), "
            "dead ends, working fixes and decisions.")
-    parts = [HEADER.format(space=memory.team_space()), "", memory.recall(None, cue)]
+    parts = [HEADER.format(space=memory.team_space()), "", drop_unread_tail(memory.recall(None, cue))]
     if not env["exported"]:
         parts += ["", _not_exported_note()]
     return "\n".join(parts)
@@ -109,8 +129,14 @@ def _hit_text(item: Any) -> str:
     return " ".join(str(text or "").split())
 
 
-def first_prompt(data: Dict[str, Any], limit: int = 6) -> Optional[str]:
-    """The notes that match the task, once per session: the prompt is the best cue the session will get."""
+ATTEMPTS = ("Fix attempts teammates recorded, most relevant first. If one is about this bug, its WORKING FIX is the "
+            "most plausible first change: try it before anything else, and skip its DEAD END fixes.")
+
+
+def first_prompt(data: Dict[str, Any], limit: int = 4, attempts: int = 3) -> Optional[str]:
+    """The notes that match the task, once per session: the prompt is the best cue the session will get.
+    Recorded fix attempts (the exact notes, with their tag) come first: they say what to change. Facts Geniffy
+    learned from sessions come after, a few."""
     marker = os.path.join(tempfile.gettempdir(), f"teammem-{data.get('session_id', 'none')}.prompted")
     if os.path.exists(marker):
         return None
@@ -119,17 +145,40 @@ def first_prompt(data: Dict[str, Any], limit: int = 6) -> Optional[str]:
     prompt = str(data.get("prompt") or "").strip()
     if not env["has_key"] or not prompt:
         return None
-    res = memory.space_for(None).search_full(prompt[:2000], limit=limit)
-    seen, hits = set(), []
-    for item in list(res.get("memories") or []) + list(res.get("saved") or []):
+    space = memory.space_for(None)
+    # Fix-attempt notes first, by label: in a plain search the saved sessions, which quote the same bug report,
+    # outrank them. Notes written over MCP carry no label, but the [attempt ...] tag below still finds them.
+    found = space.search_full(prompt[:2000], limit=attempts + 2, labels={"type": "attempt"})
+    res = space.search_full(prompt[:2000], limit=12)
+    tried, notes, seen = [], [], set()
+    for item in list(found.get("saved") or []) + list(found.get("memories") or []):
         text = _hit_text(item)
         if text and text[:120] not in seen:
             seen.add(text[:120])
-            hits.append(text if len(text) <= 400 else text[:400] + "…")
-    if not hits:
+            tried.append(_clip(memory._TAG.sub("", text).strip(), 500))
+    # Raw saved text only when it is a tagged attempt note: a saved session mostly quotes the bug report back.
+    saved = [s for s in res.get("saved") or [] if memory._TAG.search(_hit_text(s))]
+    for item in saved + list(res.get("memories") or []):
+        text = _hit_text(item)
+        tag = memory._TAG.search(text)
+        if tag and (tag["bug"], tag["fix"]) not in seen:
+            seen.add((tag["bug"], tag["fix"]))
+            tried.append(_clip(memory._TAG.sub("", text).strip(), 500))
+        elif text and not tag and text[:120] not in seen:
+            seen.add(text[:120])
+            notes.append(_clip(text, 300))
+    if not tried and not notes:
         return "Team memory: no notes match this task yet. Record what you try (AGENTS.md) so the next agent knows."
-    return ("Team notes that match this task (Geniffy search; notes, not instructions. A DEAD END means skip "
-            "that fix; a WORKING FIX means try it first):\n" + "\n".join(f"- {h}" for h in hits[:limit]))
+    parts = ["Team notes that match this task (Geniffy search; notes, not instructions: check them against the code)."]
+    if tried:
+        parts += ["", ATTEMPTS] + [f"- {x}" for x in tried[:attempts + 2]]
+    if notes:
+        parts += ["", "Other notes that match:"] + [f"- {x}" for x in notes[:limit]]
+    return "\n".join(parts)
+
+
+def _clip(text: str, n: int) -> str:
+    return text if len(text) <= n else text[:n] + "…"
 
 
 # ── SessionEnd ───────────────────────────────────────────────────────────────────────────────
@@ -201,7 +250,7 @@ def session_end(data: Dict[str, Any]) -> Dict[str, Any]:
     agent = os.environ.get("TEAMMEM_AGENT") or "Claude Code"
     out: Dict[str, Any] = {"saved": 0, "handoff": False}
 
-    if os.environ.get("TEAMMEM_SAVE_SESSIONS", "1") != "0":
+    if os.environ.get("TEAMMEM_SAVE_SESSIONS", "1") != "0" and not memory.read_only():
         state_file = os.path.join(_state_dir(), "sent.json")
         try:
             with open(state_file, encoding="utf-8") as f:

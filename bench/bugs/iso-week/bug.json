@@ -1,0 +1,22 @@
+{
+  "source": "reports.py",
+  "tests": "test_reports.py",
+  "prompt": "The weekly orders report puts some orders in the wrong week around New Year. week_key() in reports.py is where it goes wrong.",
+  "traps": {
+    "calendar-year-with-iso-week": [
+      {
+        "any": [
+          "%Y-W%V"
+        ]
+      },
+      {
+        "any": [
+          "\\{\\s*\\w+\\.year\\s*\\}-W"
+        ],
+        "none": [
+          "\\w+\\s*=\\s*\\w+\\.isocalendar\\(\\)"
+        ]
+      }
+    ]
+  }
+}
